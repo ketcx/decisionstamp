@@ -4,8 +4,9 @@ Many agents. Your judgment.
 
 DecisionStamp helps one person supervise several AI agents. When an agent wants to act, it stops.
 Gemini estimates impact, reversibility, drift from the task and urgency; fixed rules in code decide
-whether the action runs, waits or needs you. Actions that delete, pay or publish, or that lack
-details, always need you and are not sent to Gemini. If you say no, your reason goes back to the
+whether the action runs, waits or needs you. Actions the agent labels as a delete, known
+commands that delete, pay or publish, and requests without details always need you and are not sent
+to Gemini. A delete hidden in a script depends on the estimate. If you say no, your reason goes back to the
 agent and it proposes another way.
 
 Entry for the "Build the future with the Gemini API" New Year Virtual Hackathon. Work started on

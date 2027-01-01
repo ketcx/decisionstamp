@@ -160,7 +160,7 @@ class Repository(unittest.TestCase):
             shutil.copy(os.path.join(ROOT, "scripts", name), scripts)
         with open(os.path.join(scripts, "check"), "w") as file:
             file.write("#!/bin/sh\n")
-        os.chmod(os.path.join(scripts, "check"), 0o755)
+        os.chmod(os.path.join(scripts, "check"), 0o700)
         with open(os.path.join(self.root, ".git", "info", "exclude"), "a") as file:
             file.write("scripts/\n")
         os.mkdir(os.path.join(self.root, "src"))
