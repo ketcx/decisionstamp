@@ -5,7 +5,7 @@ on:
     branches: [main]
   push:
     # The initial main ref must point to a commit that has already passed CI.
-    branches: [bootstrap, main]
+    branches: [bootstrap, '*/init', main]
 
 permissions:
   contents: read
