@@ -1,0 +1,80 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    # The initial main ref must point to a commit that has already passed CI.
+    branches: [bootstrap, '*/init', main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit the entire lockfile against RustSec
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --proto '=https' -o audit.tgz \
+            https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz
+          echo 'b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  audit.tgz' | sha256sum --check
+          tar -xzf audit.tgz --strip-components=1 cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit
+          ./cargo-audit audit --file "$GITHUB_WORKSPACE/Cargo.lock" --deny unsound --deny yanked
+      - name: Block vulnerable dependencies introduced by the PR
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          fail-on-scopes: runtime, development, unknown
+          retry-on-snapshot-warnings: true
+
+  security-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify tools before extracting them
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 --proto '=https' -o lint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 3 --proto '=https' -o leaks.tgz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          sha256sum --check <<'DIGESTS'
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  lint.tgz
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  leaks.tgz
+          DIGESTS
+          tar -xzf lint.tgz actionlint
+          tar -xzf leaks.tgz gitleaks
+      - name: Lint workflows and check repository ownership
+        run: |
+          "$RUNNER_TEMP/actionlint"
+          test ! -L .github/CODEOWNERS
+          test "$(awk 'NF && $1 !~ /^#/ { print }' .github/CODEOWNERS)" = '* @ketcx'
+      - name: Scan the proposed commits for secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          range="$HEAD_SHA"
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            range="$BASE..$HEAD_SHA"
+          fi
+          # A PR must not be able to silence findings with its own ignore files.
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/defaults.toml"
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$range" \
+            --config "$RUNNER_TEMP/defaults.toml" --ignore-gitleaks-allow \
+            --gitleaks-ignore-path "$RUNNER_TEMP"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Git pipes every ref update to this hook, including renames and deletions.
+if [ ! -t 0 ]; then
+  while read -r _ _ destination _; do
+    if [ "$destination" = refs/heads/main ]; then
+      echo 'Blocked: push your topic branch and open a pull request to main.' >&2
+      exit 1
+    fi
+  done
+fi
+
+exec scripts/human-only push

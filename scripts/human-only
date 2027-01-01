@@ -1,0 +1,19 @@
+#!/bin/sh
+# Called by the git hooks. Only a person at a terminal gets past this point.
+action=$1
+for name in CLAUDECODE CODEX_THREAD_ID CODEX_SANDBOX ANTIGRAVITY_AGENT GEMINI_CLI; do
+  if [ -n "$(printenv "$name")" ]; then
+    echo "Blocked: agents do not $action here ($name is set). Run scripts/handoff and wait for the person." >&2
+    exit 1
+  fi
+done
+if ! (exec </dev/tty) 2>/dev/null; then
+  echo "Blocked: a $action needs a person at a terminal." >&2
+  exit 1
+fi
+printf 'I read this change and I approve this %s. Type yes: ' "$action" >/dev/tty
+read -r reply </dev/tty
+if [ "$reply" != yes ]; then
+  echo "Stopped." >&2
+  exit 1
+fi
