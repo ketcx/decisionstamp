@@ -1,0 +1,70 @@
+#!/bin/sh
+# Every automatic check. Prints only what failed and how to fix it.
+# The steps do not depend on each other, so they run at the same time.
+# shellcheck disable=SC2329 # The steps are called by name, at the end.
+cd "$(dirname "$0")/.." || exit 1
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+logs=$(mktemp -d) || exit 1
+trap 'rm -rf "$logs"' EXIT
+
+files() { git ls-files -co --exclude-standard -z; }
+
+need() {
+  command -v "$1" >/dev/null || { echo "FIX: brew install $1"; return 1; }
+}
+
+rust() {
+  cargo fmt --check || { echo "FIX: cargo fmt"; return 1; }
+  cargo clippy --all-targets --locked --quiet -- -D warnings || return 1
+  cargo test --locked --quiet
+}
+
+harness() {
+  python3 -B -m unittest discover -s scripts -p 'test_*.py' || return 1
+  need shellcheck || return 1
+  shellcheck scripts/check scripts/handoff scripts/dev scripts/setup scripts/human-only .githooks/*
+}
+
+secrets() {
+  # On GitHub this is skipped: it scans pushes to public repositories itself.
+  [ -z "$CI" ] || return 0
+  need gitleaks || return 1
+  files | xargs -0 cat 2>/dev/null | gitleaks stdin --no-banner --redact --log-level error && return 0
+  # shellcheck disable=SC2016 # $0 is the file, expanded by the inner shell.
+  files | xargs -0 -n 1 sh -c 'gitleaks stdin --no-banner --log-level fatal <"$0" >/dev/null 2>&1 || echo "$0"'
+  echo "FIX: remove the secret from the files above and tell the person. Keys go in .env only."
+  return 1
+}
+
+english() {
+  # Accented letters are a cheap sign of text that is not in English.
+  found=$(files | xargs -0 python3 -B -c '
+import re, sys
+for path in sys.argv[1:]:
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except (UnicodeDecodeError, OSError):
+        continue
+    for number, line in enumerate(lines, 1):
+        if re.search("[\u00a1\u00bf\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]", line):
+            print(f"{path}:{number}: {line.strip()[:80]}")
+')
+  [ -z "$found" ] || { echo "$found"; echo "FIX: everything in this repository is written in English."; return 1; }
+}
+
+steps="rust harness secrets english"
+for step in $steps; do
+  ( "$step" >"$logs/$step" 2>&1; echo "$?" >"$logs/$step.code" ) &
+done
+wait
+
+failed=0
+for step in $steps; do
+  if [ "$(cat "$logs/$step.code")" != 0 ]; then
+    failed=1
+    printf '\n== %s failed\n' "$step"
+    tail -n 80 "$logs/$step"
+  fi
+done
+[ "$failed" = 0 ] && echo "All checks passed."
+exit "$failed"

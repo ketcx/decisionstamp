@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "deny": ["Bash(git commit *)", "Bash(git push *)", "Read(./.env)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$CLAUDE_PROJECT_DIR/scripts/agent_hook.py\" || exit 2",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$CLAUDE_PROJECT_DIR/scripts/agent_hook.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

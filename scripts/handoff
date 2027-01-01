@@ -1,0 +1,67 @@
+#!/bin/sh
+# Last step of every agent's work: check, stage and tell the reviewer. It never commits.
+# Usage: scripts/handoff "Commit subject" ["Why" or "No tests: reason"]
+cd "$(dirname "$0")/.." || exit 1
+subject=$1
+body=$2
+if [ -z "$subject" ] || [ "${#subject}" -gt 72 ]; then
+  echo 'Usage: scripts/handoff "Commit subject, up to 72 characters" ["Why"]'
+  exit 2
+fi
+
+tree() { python3 -B scripts/agent_hook.py tree; }
+before=$(tree) || exit 1
+if [ "$before" = "$(git rev-parse --verify -q 'HEAD^{tree}')" ]; then
+  echo "There is nothing to hand off."
+  exit 1
+fi
+
+if ! scripts/check; then
+  printf '\nNot staged. Fix the failures and run scripts/handoff again.\n'
+  exit 1
+fi
+if [ "$before" != "$(tree)" ]; then
+  echo "Not staged. Files changed while the checks ran. Is someone else working here?"
+  exit 1
+fi
+
+git add -A
+staged() { git --no-pager diff --cached "$@"; }
+if staged --name-only | grep -qE '^(src|api|web|scripts)/' &&
+  ! staged -U0 | grep -qE '^\+.*(#\[(tokio::)?test\]|assert|def test_)' &&
+  ! echo "$body" | grep -q 'No tests: '; then
+  git reset -q
+  echo 'Not staged. This change has no automated test. Add one, or explain why:'
+  echo '  scripts/handoff "Commit subject" "No tests: reason"'
+  exit 1
+fi
+
+git write-tree >"$(git rev-parse --git-path HANDOFF_TREE)"
+message=$(git rev-parse --git-path HANDOFF)
+printf '%s\n\n%s\n' "$subject" "$body" >"$message"
+
+look() {
+  [ -z "$2" ] || printf 'LOOK CLOSELY: %s\n%s\n' "$1" "$2"
+}
+printf '\nREADY FOR REVIEW: %s\n' "$subject"
+staged --stat
+look "these files control the agents" \
+  "$(staged --name-only | grep -E '^(AGENTS\.md|CLAUDE\.md|\.agents/|\.claude/|\.githooks/|\.github/|scripts/)')"
+look "dependencies changed" "$(staged --name-only | grep -E '^Cargo\.(toml|lock)$')"
+look "tests were removed" "$(staged -U0 | grep -E '^-.*(#\[(tokio::)?test\]|assert|def test_)')"
+if [ "$(git symbolic-ref --quiet HEAD)" = refs/heads/main ]; then
+  echo 'Before committing, create a topic branch with git switch -c <branch>.'
+fi
+cat <<END
+
+Person: read it with    git diff --cached
+        commit it with  git commit -e -F $message
+Agent:  stop here. Do not change files until the person answers.
+END
+
+if [ -z "$CI" ] && command -v osascript >/dev/null; then
+  osascript -e 'on run argv' \
+    -e 'display notification (item 1 of argv) with title "DecisionStamp: ready for review" sound name "Glass"' \
+    -e 'end run' "$subject" >/dev/null 2>&1
+fi
+exit 0

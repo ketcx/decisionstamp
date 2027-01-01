@@ -1,0 +1,13 @@
+#!/bin/sh
+if [ "$(git symbolic-ref --quiet HEAD)" = refs/heads/main ]; then
+  echo 'Blocked: use git switch -c <branch> before committing, then open a pull request to main.' >&2
+  exit 1
+fi
+
+# A commit must be exactly what passed the checks, and a person must approve it.
+if [ "$(git write-tree)" != "$(cat "$(git rev-parse --git-path HANDOFF_TREE)" 2>/dev/null)" ]; then
+  echo 'Blocked: what is staged is not what passed the checks. Run: scripts/handoff "Commit subject"' >&2
+  exit 1
+fi
+git --no-pager diff --cached --stat
+exec scripts/human-only commit

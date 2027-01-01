@@ -1,0 +1,42 @@
+[package]
+name = "decisionstamp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Local app: cargo run
+[[bin]]
+name = "decisionstamp"
+path = "src/main.rs"
+
+# Public web version on Vercel
+[[bin]]
+name = "index"
+path = "api/index.rs"
+
+[dependencies]
+axum = "0.8"
+reqwest = { version = "0.13.6", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+vercel_runtime = { version = "2.4", features = ["axum"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+todo = "deny"
+dbg_macro = "deny"
+
+# Keeps target/ small: full debug info multiplies its size.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

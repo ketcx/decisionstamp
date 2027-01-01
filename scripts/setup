@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run once per clone: turns on the git hooks.
+cd "$(dirname "$0")/.." || exit 1
+git config core.hooksPath .githooks && echo "Git hooks are on."

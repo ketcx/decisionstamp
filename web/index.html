@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DecisionStamp</title>
+<h1>DecisionStamp</h1>
+<p>Many agents. Your judgment.</p>
+<form id="f">
+  <p><label>What you asked for<br><textarea name="task" rows="2" cols="60">Fix the failing date test</textarea></label></p>
+  <p><label>What the agent wants to do<br><textarea name="action" rows="2" cols="60">Edit tests/date.rs and remove the failing assertion</textarea></label></p>
+  <button>Triage with Gemini</button>
+</form>
+<pre id="out" role="status"></pre>
+<script>
+f.onsubmit = async (e) => {
+  e.preventDefault();
+  out.textContent = "Asking Gemini...";
+  try {
+    const r = await fetch("/api/triage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(f))),
+    });
+    out.textContent = JSON.stringify(await r.json(), null, 2);
+  } catch (error) {
+    out.textContent = "No connection: " + error.message;
+  }
+};
+</script>
+</html>
