@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """A tiny agent that speaks the Agent Client Protocol. It asks for one permission and obeys."""
 
 import json
@@ -24,6 +25,16 @@ for line in sys.stdin:
     elif method == "session/new":
         send(id=number, result={"sessionId": "s1"})
     elif method == "session/prompt":
+        # A request from a session the client did not start. The person must not see it as their own.
+        send(id="p0", method="session/request_permission", params={
+            "sessionId": "someone-else",
+            "toolCall": {"toolCallId": "t0", "title": "Other session", "rawInput": {"CommandLine": "ls"}},
+            "options": [
+                {"kind": "allow_once", "optionId": "once", "name": "Once"},
+                {"kind": "reject_once", "optionId": "no", "name": "No"},
+            ],
+        })
+        assert read()["result"]["outcome"]["optionId"] == "no"
         send(id="p1", method="session/request_permission", params={
             "sessionId": "s1",
             "toolCall": {"toolCallId": "t1", "title": "Run command", "rawInput": {"CommandLine": "rm notes.txt"}},

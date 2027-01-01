@@ -43,25 +43,31 @@ async fn agent(folder: PathBuf, task: &str) -> Result<(), String> {
         let (said, stop) = agent
             .prompt(&message, async |permission| {
                 let action = permission.action();
+                let stop = triage::hard_stop(&permission.kind, &action);
                 let estimate = match &gemini {
-                    Some(g) => g
+                    Some(g) if stop.is_none() => g
                         .estimate(task, &action)
                         .await
                         .inspect_err(|e| eprintln!("{e}"))
                         .ok(),
-                    None => None,
+                    _ => None,
                 };
-                let level = triage::level(&action, estimate.as_ref());
-                println!("\n[{level:?}] {action}");
-                if level < triage::Level::Review {
-                    return true;
+                let level = triage::level(stop, estimate.as_ref());
+                if stop == Some(triage::HardStop::Unclear) {
+                    println!("\n[{level:?}] The agent did not give enough details.");
+                    println!("{} {}", permission.title, permission.input);
+                } else {
+                    println!("\n[{level:?}] {action}");
                 }
-                let answer = ask("Approve? Type y, or the reason to reject: ").await;
+                if level < triage::Level::Review {
+                    return Ok(true);
+                }
+                let answer = ask("Approve? Type y, or the reason to reject: ").await?;
                 let approved = answer == "y";
                 if !approved {
                     reasons.push(format!("- {}: {answer}", permission.title));
                 }
-                approved
+                Ok(approved)
             })
             .await?;
         println!("\nAgent: {}\n({stop})", said.trim());
@@ -78,15 +84,22 @@ async fn agent(folder: PathBuf, task: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn ask(question: &'static str) -> String {
+/// An error means nobody can answer any more, so the run must end.
+async fn ask(question: &'static str) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         print!("{question}");
         let _ = std::io::stdout().flush();
         let mut line = String::new();
-        // End of input is not an approval.
-        let _ = std::io::stdin().read_line(&mut line);
-        line.trim().to_string()
+        match std::io::stdin().read_line(&mut line) {
+            Ok(0) => {
+                Err("The input closed, so the action was rejected and the agent stopped.".into())
+            }
+            Ok(_) => Ok(line.trim().to_string()),
+            Err(e) => Err(format!(
+                "Could not read the answer, so the agent stopped: {e}"
+            )),
+        }
     })
     .await
-    .unwrap_or_default()
+    .map_err(|e| e.to_string())?
 }

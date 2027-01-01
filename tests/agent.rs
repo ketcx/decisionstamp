@@ -9,7 +9,7 @@ async fn run(approve: bool) -> (String, String) {
     let turn = agent
         .prompt("clean up", async |permission| {
             assert!(permission.action().contains("rm notes.txt"));
-            approve
+            Ok(approve)
         })
         .await
         .unwrap();

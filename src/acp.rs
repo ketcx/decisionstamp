@@ -13,19 +13,28 @@ use tokio::{
 #[derive(Debug, Clone)]
 pub struct Permission {
     pub title: String,
+    /// The agent's own label: "read", "edit", "delete"... Empty if it gave none.
+    pub kind: String,
     /// Exact input of the tool, as the agent sent it.
     pub input: Value,
     options: Vec<(String, String)>,
 }
 
 impl Permission {
-    /// Everything the reviewer, human or model, needs to read.
+    /// Everything the reviewer, human or model, needs to read. Empty if the agent
+    /// left out the title or the input: a title alone is not enough to judge.
     pub fn action(&self) -> String {
-        if self.input.is_null() {
-            self.title.clone()
-        } else {
-            format!("{}\n{}", self.title, self.input)
+        let no_input = match &self.input {
+            Value::Null => true,
+            Value::String(text) => text.trim().is_empty(),
+            Value::Array(items) => items.is_empty(),
+            Value::Object(fields) => fields.is_empty(),
+            _ => false,
+        };
+        if no_input || self.title.trim().is_empty() {
+            return String::new();
         }
+        format!("{}\n{}", self.title, self.input)
     }
 
     fn option(&self, kind: &str) -> Option<&str> {
@@ -91,11 +100,11 @@ impl Agent {
     }
 
     /// Sends one message and runs the turn to the end. `decide` is called each
-    /// time the agent stops; returning false rejects the action.
+    /// time the agent stops; false rejects the action, an error also ends the turn.
     /// Gives back what the agent said and why the turn ended.
     pub async fn prompt<F>(&mut self, text: &str, mut decide: F) -> Result<(String, String)>
     where
-        F: AsyncFnMut(Permission) -> bool,
+        F: AsyncFnMut(Permission) -> Result<bool>,
     {
         let id = self
             .send(
@@ -122,10 +131,16 @@ impl Agent {
             match message["method"].as_str() {
                 Some("session/request_permission") => {
                     let permission = permission(&message["params"]);
-                    let approved = decide(permission.clone()).await;
-                    let outcome = outcome(&permission, approved);
+                    // Only our own session can ask. Anything else is rejected unseen.
+                    let answer = if message["params"]["sessionId"] == json!(self.session) {
+                        decide(permission.clone()).await
+                    } else {
+                        Ok(false)
+                    };
+                    let outcome = outcome(&permission, answer == Ok(true));
                     self.write(json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}}))
                         .await?;
+                    answer?;
                 }
                 Some("session/update") => {
                     let update = &message["params"]["update"];
@@ -211,6 +226,7 @@ fn permission(params: &Value) -> Permission {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Permission {
         title: text(&call["title"]),
+        kind: text(&call["kind"]),
         input: call["rawInput"].clone(),
         options: params["options"]
             .as_array()
@@ -249,5 +265,22 @@ mod tests {
             outcome(&only_always, false),
             json!({"outcome": "cancelled"})
         );
+    }
+
+    #[test]
+    fn keeps_the_label_and_needs_details() {
+        let ask = |call: Value| permission(&json!({"toolCall": call}));
+        let full =
+            ask(json!({"title": "old.txt", "kind": "delete", "rawInput": {"path": "old.txt"}}));
+        assert_eq!(full.kind, "delete");
+        assert_eq!(full.action(), "old.txt\n{\"path\":\"old.txt\"}");
+        for call in [
+            json!({}),
+            json!({"title": "Edit file"}),
+            json!({"title": "Edit file", "rawInput": {}}),
+            json!({"rawInput": {"path": "old.txt"}}),
+        ] {
+            assert_eq!(ask(call.clone()).action(), "", "{call}");
+        }
     }
 }

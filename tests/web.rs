@@ -42,6 +42,16 @@ async fn triage_without_a_key_says_so() {
     assert!(body.contains("GEMINI_API_KEY"));
 }
 
+#[tokio::test]
+async fn a_hard_stop_is_settled_without_gemini() {
+    let (status, body) = send(triage("rm -rf build"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["level"], "decision");
+    assert_eq!(answer["stop"], "delete");
+    assert!(answer["estimate"].is_null());
+}
+
 /// Calls Gemini: `scripts/dev` loads the key, so run it with the key in the environment.
 #[tokio::test]
 #[ignore = "calls Gemini and uses quota"]

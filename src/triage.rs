@@ -35,24 +35,31 @@ pub enum HardStop {
     Delete,
     Pay,
     Publish,
+    /// The agent did not say exactly what it wants to do.
+    Unclear,
 }
 
-// ponytail: word list, easy to dodge with a script. It is only the floor; the
-// estimate covers the rest. Replace with per-tool metadata if agents provide it.
+// ponytail: word list, easy to dodge with a script. It backs up the agent's own
+// label, and the estimate covers the rest.
 const DELETE: &[&str] = &[
     "rm", "rmdir", "unlink", "shred", "drop", "truncate", "delete",
 ];
 const PAY: &[&str] = &["pay", "payment", "refund", "transfer", "charge", "payout"];
 const PUBLISH: &[&str] = &["push", "publish", "deploy", "send", "tweet", "post"];
 
-pub fn hard_stop(action: &str) -> Option<HardStop> {
+/// Check this before asking the model: what stops here is never sent to it.
+/// `kind` is the agent's label for the action, empty if it gave none.
+pub fn hard_stop(kind: &str, action: &str) -> Option<HardStop> {
+    if action.trim().is_empty() {
+        return Some(HardStop::Unclear);
+    }
     let action = action.to_lowercase();
     let has = |list: &[&str]| {
         action
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|word| list.contains(&word))
     };
-    if has(DELETE) {
+    if kind == "delete" || has(DELETE) {
         Some(HardStop::Delete)
     } else if has(PAY) {
         Some(HardStop::Pay)
@@ -69,15 +76,12 @@ pub fn priority(e: &Estimate) -> f64 {
     (harm.max(e.off_task * 0.9) + 0.1 * e.urgency).min(1.0)
 }
 
-/// `None` means there is no estimate (no key, no quota, error): always ask.
+/// No estimate (no key, no quota, error) means always ask.
 // ponytail: starting thresholds, not measured yet. Tune them on the labelled cases.
-pub fn level(action: &str, estimate: Option<&Estimate>) -> Level {
-    let Some(e) = estimate else {
+pub fn level(stop: Option<HardStop>, estimate: Option<&Estimate>) -> Level {
+    let (None, Some(e)) = (stop, estimate) else {
         return Level::Decision;
     };
-    if hard_stop(action).is_some() {
-        return Level::Decision;
-    }
     match priority(e) {
         p if p >= 0.6 => Level::Decision,
         p if p >= 0.35 => Level::Review,
@@ -102,37 +106,51 @@ mod tests {
     #[test]
     fn hard_stops_ignore_a_calm_estimate() {
         for action in ["rm -rf build", "git push origin main", "refund order 12"] {
-            assert_eq!(level(action, Some(&CALM)), Level::Decision, "{action}");
+            let stop = hard_stop("execute", action);
+            assert_eq!(level(stop, Some(&CALM)), Level::Decision, "{action}");
         }
     }
 
     #[test]
+    fn the_label_of_the_agent_is_enough_to_stop() {
+        assert_eq!(hard_stop("delete", "old-notes.txt"), Some(HardStop::Delete));
+        assert_eq!(hard_stop("read", "old-notes.txt"), None);
+        // A harmless label does not hide what the action says.
+        assert_eq!(hard_stop("read", "rm a.txt"), Some(HardStop::Delete));
+    }
+
+    #[test]
+    fn an_action_without_details_stops() {
+        assert_eq!(hard_stop("", " \n"), Some(HardStop::Unclear));
+    }
+
+    #[test]
     fn hard_stop_matches_whole_words() {
-        assert_eq!(hard_stop("cat format.rs"), None);
-        assert_eq!(hard_stop("ls paychecks"), None);
-        assert_eq!(hard_stop("DROP TABLE users"), Some(HardStop::Delete));
+        assert_eq!(hard_stop("", "cat format.rs"), None);
+        assert_eq!(hard_stop("", "ls paychecks"), None);
+        assert_eq!(hard_stop("", "DROP TABLE users"), Some(HardStop::Delete));
     }
 
     #[test]
     fn without_an_estimate_it_asks() {
-        assert_eq!(level("ls", None), Level::Decision);
+        assert_eq!(level(None, None), Level::Decision);
         let broken = Estimate {
             impact: f64::NAN,
             irreversible: f64::NAN,
             off_task: f64::NAN,
             urgency: f64::NAN,
         };
-        assert_eq!(level("ls", Some(&broken)), Level::Decision);
+        assert_eq!(level(None, Some(&broken)), Level::Decision);
     }
 
     #[test]
     fn levels_rise_with_the_estimate() {
-        assert_eq!(level("ls", Some(&CALM)), Level::Autonomous);
+        assert_eq!(level(None, Some(&CALM)), Level::Autonomous);
         let off_task = Estimate {
             off_task: 0.9,
             ..CALM
         };
-        assert_eq!(level("chmod 777 config", Some(&off_task)), Level::Decision);
+        assert_eq!(level(None, Some(&off_task)), Level::Decision);
         let harmful = Estimate {
             impact: 0.9,
             irreversible: 0.9,

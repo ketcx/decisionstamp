@@ -154,6 +154,29 @@ class Repository(unittest.TestCase):
             file.write("x")
         self.assertFalse(agent_hook.handed_off(self.root))
 
+    def test_a_failed_handoff_keeps_what_was_staged(self):
+        scripts = os.path.join(self.root, "scripts")
+        for name in ["handoff", "agent_hook.py"]:
+            shutil.copy(os.path.join(ROOT, "scripts", name), scripts)
+        with open(os.path.join(scripts, "check"), "w") as file:
+            file.write("#!/bin/sh\n")
+        os.chmod(os.path.join(scripts, "check"), 0o755)
+        with open(os.path.join(self.root, ".git", "info", "exclude"), "a") as file:
+            file.write("scripts/\n")
+        os.mkdir(os.path.join(self.root, "src"))
+        code = os.path.join(self.root, "src", "lib.rs")
+        with open(code, "w") as file:
+            file.write("// staged by the person\n")
+        agent_hook.git(self.root, "add", "src/lib.rs")
+        with open(code, "a") as file:
+            file.write("// not staged yet\n")
+        before = agent_hook.git(self.root, "write-tree")
+        result = subprocess.run(["scripts/handoff", "Try"], cwd=self.root, env=self.env | {"CI": "1"},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no automated test", result.stdout)
+        self.assertEqual(agent_hook.git(self.root, "write-tree"), before)
+
     def test_main_rejects_even_a_reviewed_commit(self):
         self.stamp()
         agent_hook.git(self.root, "symbolic-ref", "HEAD", "refs/heads/main")

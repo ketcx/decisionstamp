@@ -2,7 +2,7 @@
 
 use crate::{
     gemini::Gemini,
-    triage::{self, Estimate, Level},
+    triage::{self, Estimate, HardStop, Level},
 };
 use axum::{
     Json, Router,
@@ -25,7 +25,9 @@ struct Ask {
 #[derive(Serialize)]
 struct Triaged {
     level: Level,
-    estimate: Estimate,
+    /// Why the code stopped it. Then there is no estimate: Gemini never saw it.
+    stop: Option<HardStop>,
+    estimate: Option<Estimate>,
 }
 
 pub fn router(gemini: Option<Gemini>) -> Router {
@@ -54,6 +56,14 @@ async fn triage_one(
             format!("Send an action, up to {MAX_TEXT} bytes in total."),
         ));
     }
+    let stop = triage::hard_stop("", &ask.action);
+    if stop.is_some() {
+        return Ok(Json(Triaged {
+            level: triage::level(stop, None),
+            stop,
+            estimate: None,
+        }));
+    }
     let gemini = gemini.ok_or_else(|| {
         fail(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -65,7 +75,8 @@ async fn triage_one(
         .await
         .map_err(|e| fail(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(Triaged {
-        level: triage::level(&ask.action, Some(&estimate)),
-        estimate,
+        level: triage::level(stop, Some(&estimate)),
+        stop,
+        estimate: Some(estimate),
     }))
 }

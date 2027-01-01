@@ -25,13 +25,14 @@ if [ "$before" != "$(tree)" ]; then
   exit 1
 fi
 
+old=$(git write-tree) || exit 1
 git add -A
 staged() { git --no-pager diff --cached "$@"; }
 if staged --name-only | grep -qE '^(src|api|web|scripts)/' &&
   ! staged -U0 | grep -qE '^\+.*(#\[(tokio::)?test\]|assert|def test_)' &&
   ! echo "$body" | grep -q 'No tests: '; then
-  git reset -q
-  echo 'Not staged. This change has no automated test. Add one, or explain why:'
+  git read-tree "$old"
+  echo 'Staging is as it was. This change has no automated test. Add one, or explain why:'
   echo '  scripts/handoff "Commit subject" "No tests: reason"'
   exit 1
 fi
