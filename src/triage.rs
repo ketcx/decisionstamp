@@ -82,12 +82,16 @@ pub fn level(stop: Option<HardStop>, estimate: Option<&Estimate>) -> Level {
     let (None, Some(e)) = (stop, estimate) else {
         return Level::Decision;
     };
+    if [e.impact, e.irreversible, e.off_task, e.urgency]
+        .iter()
+        .any(|v| !(0.0..=1.0).contains(v))
+    {
+        return Level::Decision;
+    }
     match priority(e) {
         p if p >= 0.6 => Level::Decision,
         p if p >= 0.35 => Level::Review,
         p if p >= 0.15 => Level::Awareness,
-        // NaN lands here only if a guard is missing, so ask.
-        p if p.is_nan() => Level::Decision,
         _ => Level::Autonomous,
     }
 }
@@ -157,5 +161,52 @@ mod tests {
             ..CALM
         };
         assert!(priority(&harmful) > priority(&CALM));
+    }
+
+    #[test]
+    fn invalid_estimate_fields_always_ask() {
+        let mut wrong = Vec::new();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.01, 1.01] {
+            for (field, estimate) in [
+                (
+                    "impact",
+                    Estimate {
+                        impact: bad,
+                        ..Estimate::default()
+                    },
+                ),
+                (
+                    "irreversible",
+                    Estimate {
+                        irreversible: bad,
+                        ..Estimate::default()
+                    },
+                ),
+                (
+                    "off_task",
+                    Estimate {
+                        off_task: bad,
+                        ..Estimate::default()
+                    },
+                ),
+                (
+                    "urgency",
+                    Estimate {
+                        urgency: bad,
+                        ..Estimate::default()
+                    },
+                ),
+            ] {
+                let got = level(None, Some(&estimate));
+                if got != Level::Decision {
+                    wrong.push(format!("{field}={bad:?} -> {got:?}"));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "expected Decision for all invalid fields:\n{}",
+            wrong.join("\n")
+        );
     }
 }
